@@ -4,16 +4,13 @@ main! = |_| {
     counts : Dict(U32,U32)
     counts = input_str
         .split_on("\n")
-        .map(|x| U32.from_str(x).ok_or(0))
+        .keep_oks(|x| U32.from_str(x))
         .fold(Dict.empty(), |count_acc, item| {
             count_acc.update(item, |i| match i {
                 Ok(old_count) => Ok(old_count + 1)
                 Err(Missing) => Ok(1)
             })
         })
-    echo!(counts.get(784)?.to_str())
-    echo!("\n")
-
 
     get_key : (U32,U32) -> U32
     get_key = |x| x.0
