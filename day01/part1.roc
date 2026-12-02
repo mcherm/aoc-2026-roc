@@ -4,7 +4,7 @@ main! = |_| {
     counts : Dict(U32,U32)
     counts = input_str
         .split_on("\n")
-        .keep_oks(|x| U32.from_str(x))
+        .keep_oks(U32.from_str)
         .fold(Dict.empty(), |count_acc, item| {
             count_acc.update(item, |i| match i {
                 Ok(old_count) => Ok(old_count + 1)
@@ -12,19 +12,12 @@ main! = |_| {
             })
         })
 
-    get_key : (U32,U32) -> U32
-    get_key = |x| x.0
-
-    get_val : (U32,U32) -> U32
-    get_val = |x| x.1
-
-
     result = counts.iter()
         |> List.from_iter
-        .sort_by_reversed(get_val)
+        .sort_by_reversed(|x| x.1)
         .iter()
         .take_first(3)
-        .map(get_key)
+        .map(|x| x.0)
         .product()?
 
     echo!("The product is ")
