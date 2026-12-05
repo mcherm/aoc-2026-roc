@@ -22,36 +22,31 @@ to_octal = |n| {
 }
 
 
-## A displayed value. Stored as a list of base-10 digits
-Display := List(U8).{
+## A displayed value. Stored as a U64.
+Display := U64.{
     is_eq : _
     to_hash : _
 
     zero : Display
-    zero = Display.(List.single(0))
-
-    from_list : List(U8) -> Display
-    from_list = |xs| Display.(xs)
+    zero = Display.(0)
 
     from_num : U64 -> Display
-    from_num = |x| Display.(x.to_str().iter_utf8().map(|xx| xx - '0').collect())
+    from_num = |x| Display.(x)
 
-    to_num_unsafe : Display -> U64
-    to_num_unsafe = |dsp| dsp.to_num() |> unwrap
+    from_list : List(U8) -> Display
+    from_list = |xs| Display.from_num(xs.fold(0, |n, i| n * 10 + i.to_u64()))
 
-    to_num : Display -> Try(U64,[OutOfRange])
-    to_num = |Display.(xs)| U64.from_int_digits(xs)
+    to_num : Display -> U64
+    to_num = |Display.(x)| x
 
-    as_list : Display -> List(U8)
-    as_list = |Display.(xs)| xs
+    to_list : Display -> List(U8)
+    to_list = |disp| disp.to_str().iter_utf8().map(|xx| xx - '0').collect()
 
     to_str : Display -> Str
-    to_str = |Display.(xs)| {
-        xs.map(|d| d.to_str()) |> Str.join_with("")
-    }
+    to_str = |disp| disp.to_num().to_str()
 
     to_inspect : Display -> Str
-    to_inspect = |dsp| "Display(${dsp.to_str()})"
+    to_inspect = |dsp| "<${dsp.to_str()}>"
 }
 
 
@@ -62,30 +57,31 @@ Button := [Digit(U8), Times(U8), Divide(U8), Replace(U8,U8), Oct, Bksp].{
 
     apply : Button, Display -> Display
     apply = |btn, dsp| match btn {
-        Digit(d) => match dsp {
-            Display.([0]) => Display.from_list(List.single(d))
-            Display.(digits) => Display.from_list(digits.append(d))
-        }
+        Digit(d) => dsp
+            .to_num()
+            .times(10)
+            .plus(d.to_u64())
+            |> Display.from_num
         Times(d) => dsp
-            .to_num_unsafe()
+            .to_num()
             .times(d.to_u64())
             |> Display.from_num
         Divide(d) => dsp
-            .to_num_unsafe()
+            .to_num()
             .div_by(d.to_u64())
             |> Display.from_num
         Replace(d1,d2) => dsp
-            .as_list()
+            .to_list()
             .iter()
             .map(|x| if x == d1 {d2} else {x})
             .collect()
             |> Display.from_list
         Oct => dsp
-            .to_num_unsafe()
+            .to_num()
             |> to_octal
             |> Display.from_list
         Bksp => dsp
-            .to_num_unsafe()
+            .to_num()
             .div_by(10)
             |> Display.from_num
     }
@@ -106,14 +102,16 @@ Button := [Digit(U8), Times(U8), Divide(U8), Replace(U8,U8), Oct, Bksp].{
 
     to_str : Button -> Str
     to_str = |btn| match btn {
-        Digit(d) => "Digit(${d.to_str()})"
-        Times(d) => "Times(${d.to_str()})"
-        Divide(d) => "Divide(${d.to_str()})"
-        Replace(d1,d2) => "Replace(${d1.to_str()},${d2.to_str()})"
-        Oct => "Oct"
-        Bksp => "Bksp"
+        Digit(d) => "[${d.to_str()}]"
+        Times(d) => "[*${d.to_str()}]"
+        Divide(d) => "[/${d.to_str()}]"
+        Replace(d1,d2) => "[${d1.to_str()}->${d2.to_str()}]"
+        Oct => "[oct]"
+        Bksp => "[bksp]"
     }
 
+    to_inspect : Button -> Str
+    to_inspect = to_str
 }
 
 
@@ -159,7 +157,7 @@ parse_input = |s| {
 count_unique_combos : List(Button), U64 -> U64
 count_unique_combos = |buttons, len| {
     combos = apply_button_combos(buttons, len)
-    combos.values() |> Set.from_list .iter() .map(Display.to_num_unsafe) .sum()
+    combos.values() |> Set.from_list .iter() .map(Display.to_num) .sum()
 }
 
 main! = |_| {
