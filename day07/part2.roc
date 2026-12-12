@@ -11,6 +11,7 @@ Instruction := [
     Relative({name: Str, dx: I64, dy: I64, source: Str})
     Between({name: Str, a: Str, b: Str})
     Beyond({name: Str, start: Str, half: Str})
+    Equal({name: Str, other: Str})
 ].{
     is_eq : _
 
@@ -38,6 +39,7 @@ Instruction := [
         Relative({name, ..}) => name
         Between({name, ..}) => name
         Beyond({name, ..}) => name
+        Equal({name, ..}) => name
     }
 
     # Returns true if this depends (in fields other than "name") on any value in
@@ -49,8 +51,8 @@ Instruction := [
             Relative({source, ..}) => set.contains(source)
             Between({a, b, ..}) => set.contains(a) or set.contains(b)
             Beyond({start, half, ..}) => set.contains(start) or set.contains(half)
+            Equal({other, ..}) => set.contains(other)
         }
-        dbg("depends_on_any_of(${Str.inspect(ins)}, ${Str.inspect(set)}) -> ${Str.inspect(result)}")
         result
     }
 }
@@ -99,34 +101,50 @@ double_coord = |(x1,y1), (x2,y2)| (x1 + x2 + x2, y1 + y2 + y2)
 
 
 # Finds a given point's position using the instructions in an InstructionMap.
-find_location : InstructionMap, Str, U64 -> Try((I64,I64),[LocationUnknown])
+find_location : InstructionMap, Str, U64 -> Try((I64,I64),[LocationUnknown,OutOfOptions])
 find_location = |imap, target, max_calls| find_location_inner(imap, target, Set.empty(), max_calls)
+
+
 
 # Finds a given point's position using the instructions in an InstructionMap.
 # This implementation recurses, avoiding depending on something we've used
 # in the call stack.
-find_location_inner : InstructionMap, Str, Set(Str), U64 -> Try((I64,I64),[LocationUnknown])
+find_location_inner : InstructionMap, Str, Set(Str), U64 -> Try((I64,I64),[LocationUnknown,OutOfOptions])
 find_location_inner = |imap, target, call_stack, max_calls| {
     if max_calls == 0 crash "That's enough calls"
     new_call_stack = call_stack.insert(target)
     instructions = imap.get(target) ? |_| LocationUnknown
-    dbg("find_location(${target}) has ${instructions.len().to_str()} instructions:", instructions) # FIXME: Remove
-    safe_instructions = instructions.drop_if(|i| i.depends_on_any_of(call_stack))
-    dbg("        it has ${safe_instructions.len().to_str()} safe instructions: (avoiding ${Str.inspect(call_stack)})", safe_instructions) # FIXME: Remove
-    dbg "\n"
-    match safe_instructions.get(0) |> unwrap {
+    var $safe_instructions = instructions.drop_if(|i| i.depends_on_any_of(call_stack))
+    while $safe_instructions.len() > 0 {
+        instruction_to_try = $safe_instructions.last() |> unwrap
+        match find_location_ccc(imap, instruction_to_try, new_call_stack, max_calls-1) {
+            Ok(location) => return Ok(location)
+            Err(LocationUnknown) => return Err(LocationUnknown)
+            Err(OutOfOptions) => {}
+        }
+        $safe_instructions = $safe_instructions.drop_last(1)
+    }
+    Err(OutOfOptions)
+}
+
+
+find_location_ccc : InstructionMap, Instruction, Set(Str), U64 -> Try((I64,I64),[LocationUnknown,OutOfOptions])
+find_location_ccc = |imap, instruction_to_use, new_call_stack, max_calls| {
+    match instruction_to_use {
         Specified({x, y, ..}) => Ok((x,y))
-        Relative({dx, dy, source, ..}) => Ok(add_coord( (dx,dy), find_location(imap, source, max_calls-1)?))
+        Relative({dx, dy, source, ..}) => Ok(add_coord( (dx,dy), find_location_inner(imap, source, new_call_stack, max_calls)?))
         Between({a, b, ..}) => Ok(mid_coord(
-            find_location_inner(imap, a, new_call_stack, max_calls-1)?,
-            find_location_inner(imap, b, new_call_stack, max_calls-1)?
+            find_location_inner(imap, a, new_call_stack, max_calls)?,
+            find_location_inner(imap, b, new_call_stack, max_calls)?
         ))
         Beyond({start, half, ..}) => Ok(double_coord(
-            find_location_inner(imap, start, new_call_stack, max_calls-1)?,
-            find_location_inner(imap, half, new_call_stack, max_calls-1)?
+            find_location_inner(imap, start, new_call_stack, max_calls)?,
+            find_location_inner(imap, half, new_call_stack, max_calls)?
         ))
+        Equal({other, ..}) => Ok(find_location_inner(imap, other, new_call_stack, max_calls)?)
     }
 }
+
 
 a.DictKey : where [a.is_eq : a, a -> Bool, a.to_hash : a, Hasher -> Hasher]
 a.DictValue : where [a.is_eq : a, a -> Bool]
@@ -140,6 +158,21 @@ multi_map_insert = |mm, k, v| mm.update(k, |vlist_try| match vlist_try {
     Err(Missing) => Ok(List.single(v))
     Ok(vlist) => Ok(vlist.append(v))
 })
+
+
+# Given a list of things, this returns a list of unique unordered pairs of distinct values
+unique_unordered_pairs : List(a) -> List((a,a))
+unique_unordered_pairs = |xs| {
+    var $result = []
+    for i in 0..<xs.len() {
+        for j in i+1..<xs.len() {
+            $result = $result.append((xs.get(i) |> unwrap, xs.get(j) |> unwrap))
+        }
+    }
+    $result
+}
+
+expect unique_unordered_pairs([1,2,3]) == [(1,2), (1,3), (2,3)]
 
 
 enhance_instructions : InstructionMap -> InstructionMap
@@ -168,6 +201,31 @@ enhance_instructions = |InstructionMap.(idict)| {
             }
         }
     }
+
+    set_equal : MultiMap(Str,Instruction), Str, Str -> MultiMap(Str,Instruction)
+    set_equal = |mm, a, b| {
+        var $result = mm
+        $result = multi_map_insert($result, a, Equal({name: a, other: b}))
+        $result = multi_map_insert($result, b, Equal({name: b, other: a}))
+        $result
+    }
+
+    for pair in unique_unordered_pairs($unique_betweens) {
+        match pair {
+            (Between({name: nm1, a: a1, b: b1}), Between({name: nm2, a: a2, b: b2})) => {
+                if a1 == a2 and b1 == b2 {
+                    $new_dict = set_equal($new_dict, nm1, nm2)
+                } else if a1 == b2 and b1 == a2 {
+                    $new_dict = set_equal($new_dict, nm1, nm2)
+                } else if a1 == a2 and nm1 == nm2 {
+                    $new_dict = set_equal($new_dict, b1, b2)
+                } else if b1 == b2 and nm1 == nm2 {
+                    $new_dict = set_equal($new_dict, a1, a2)
+                }
+            }
+            _ => crash "Pair of betweens wasn't actually betweens"
+        }
+    }
     InstructionMap.($new_dict)
 }
 
@@ -193,7 +251,7 @@ main! = |_| {
     #     InstructionMap.(mm) => echo!(pprint(mm))
     # }
     # echo!("\n\n\n")
-    (quantum_x, quantum_y) = find_location_inner(eimap, "NQMQK", Set.single("X"), 30)?
+    (quantum_x, quantum_y) = find_location(eimap, "X", 30)?
 
     echo!("The answer to part 2 is ")
     echo!("${quantum_x.to_str()},${quantum_y.to_str()}")
