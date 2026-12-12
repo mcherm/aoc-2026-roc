@@ -145,10 +145,13 @@ multi_map_insert = |mm, k, v| mm.update(k, |vlist_try| match vlist_try {
 enhance_instructions : InstructionMap -> InstructionMap
 enhance_instructions = |InstructionMap.(idict)| {
     var $new_dict = idict
+    $unique_betweens : List(Instruction)
+    var $unique_betweens = []
     for instructions in idict.values() {
         for instruction in instructions {
             match instruction {
-                Between({name, a, b}) => {
+                Between({name, a, b}) as between => {
+                    $unique_betweens = $unique_betweens.append(between)
                     # a -> name -> b
                     $new_dict = multi_map_insert($new_dict, b,
                         Beyond({name: b, start: a, half: name}))
