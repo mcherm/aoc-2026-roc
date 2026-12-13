@@ -57,13 +57,99 @@ InstructionMap := Dict(Str,Instruction).{
 }
 
 
-main! = |_| {
-    instructions = read_input(input_str)?
-    _imap = InstructionMap.from_list(instructions)
+# Find the greatest common divisor of two integers. (Always returns a non-negative number.)
+# If one integer is 0, it returns 0.
+gcd : I64, I64 -> I64
+gcd = |a,b| {
+    aa = I64.abs(a)
+    bb = I64.abs(b)
+    var $x = I64.max(aa, bb)
+    var $y = I64.min(aa, bb)
+    if $y == 0 {
+        return 0
+    }
+    while $y > 0 {
+        r = $x % $y
+        $x = $y
+        $y = r
+    }
+    $x
+}
 
-    echo!("The answer is ")
-    echo!("UNKNOWN")
-    echo!("\n")
+expect gcd(15, 10) == 5
+expect gcd(10, 5) == 5
+expect gcd(9, 3) == 3
+expect gcd(-15, 10) == 5
+expect gcd(15, -10) == 5
+expect gcd(-15, 10) == 5
+expect gcd(15, 15) == 15
+expect gcd(15, 1) == 1
+expect gcd(1, 15) == 1
+expect gcd(12, 12) == 12
+expect gcd(1, 8) == 1
+expect gcd(6, 0) == 0
+expect gcd(0, 0) == 0
+
+
+Rat := (I64,I64).{
+    is_eq : _
+
+    from_int : I64 -> Rat
+    from_int = |x| Rat.(x,1)
+
+    from_numeral : Numeral -> Try(Rat, [InvalidNumeral(Str)])
+    from_numeral = |numeral| Ok(Rat.from_int(I64.from_numeral(numeral)?))
+
+    # Construct a Rat from numerator, denominator by reducing to least terms
+    # and crashing of denominator == 0.
+    reduce : I64, I64 -> Rat
+    reduce = |numer, denom| {
+        if denom == 0 {
+            crash "Division by zero in Rat number"
+        }
+        if numer == 0 {
+            return Rat.from_int(0)
+        }
+        g = gcd(numer, denom)
+        sgn = if denom < 0 -1 else 1
+        Rat.(((sgn * numer) // g, (sgn * denom) // g))
+    }
+
+    plus : Rat, Rat -> Rat
+    plus = |Rat.(a,b), Rat.(c,d)| Rat.reduce(a * d + b * c, b * d)
+
+    minus : Rat, Rat -> Rat
+    minus = |Rat.(a,b), Rat.(c,d)| Rat.reduce(a * d - b * c, b * d)
+
+    times : Rat, Rat -> Rat
+    times = |Rat.(a,b), Rat.(c,d)| Rat.reduce(a * c, b * d)
+
+    div_by : Rat, Rat -> Rat
+    div_by = |Rat.(a,b), Rat.(c,d)| Rat.reduce(a * d, b * c)
+}
+
+expect Rat.from_int(3) == Rat.(3,1)
+expect 3.Rat == Rat.(3,1)
+expect 3.Rat == 3
+expect Rat.reduce(8,4) == Rat.(2, 1)
+expect Rat.(2,3) + Rat.(5,7) == Rat.(29,21)
+expect Rat.(-2,3) + Rat.(-5,7) == Rat.(-29,21)
+expect 6.Rat + -6.Rat == 0.Rat
+expect 3.Rat * 4.Rat == 12.Rat
+expect Rat.(4,3) * Rat.(3,2) == 2
+expect Rat.(2,3) - Rat.(5,7) == Rat.(-1,21)
+expect 5.Rat - 5.Rat == 0.Rat
+expect 12.Rat / 3.Rat == 4.Rat
+expect 12.Rat / 15.Rat == Rat.(4,5)
+
+
+main! = |_| {
+#     instructions = read_input(input_str)?
+#     _imap = InstructionMap.from_list(instructions)
+#
+#     echo!("The answer is ")
+#     echo!("UNKNOWN")
+#     echo!("\n")
 
 	Ok({})
 }
