@@ -126,6 +126,12 @@ Rat := (I64,I64).{
 
     div_by : Rat, Rat -> Rat
     div_by = |Rat.(a,b), Rat.(c,d)| Rat.reduce(a * d, b * c)
+
+    is_integer : Rat -> Bool
+    is_integer = |Rat.(_,b)| b == 1
+
+    to_str : Rat -> Str
+    to_str = |Rat.(a,b)| "${a.to_str()}/${b.to_str()}"
 }
 
 expect Rat.from_int(3) == Rat.(3,1)
@@ -141,9 +147,99 @@ expect Rat.(2,3) - Rat.(5,7) == Rat.(-1,21)
 expect 5.Rat - 5.Rat == 0.Rat
 expect 12.Rat / 3.Rat == 4.Rat
 expect 12.Rat / 15.Rat == Rat.(4,5)
+expect 3.Rat.is_integer()
+expect !(Rat.(3,2).is_integer())
+
+
+# Return true if the string is all ASCII caps; false if not
+all_caps : Str -> Bool
+all_caps = |s| {
+    chars : List(U8)
+    chars = s.iter_utf8().collect()
+    List.all(chars, |ch| ch >= 'A' and ch <= 'Z')
+}
+
+
+# A SparseEquation represents an equation of the form `a*v1 + b*v2 + ... + c == 0`,
+# where v1, v2, ... are variables and a, b, c are Rat constants. It is optimized
+# for the case where there are a LOT of possible variables, but only a few that
+# are not multiplied by zero. So we store the constant and a dict of variables
+# that AREN'T zero.
+SparseEquation := {map: Dict(Str,Rat), const: Rat}.{
+    is_eq : _
+
+    parse_term : Str -> Try((Str,Rat),[EquationSyntax])
+    parse_term = |s| match s {
+        "${variable}*${coef}" => {
+            if !all_caps(variable) {
+                return Err(EquationSyntax)
+            }
+            coefficient : Rat
+            coefficient = match I64.from_str(coef) {
+                Ok(x) => Rat.from_int(x)
+                Err(BadNumStr) => return Err(EquationSyntax)
+            }
+            Ok((variable, coefficient))
+        }
+        _ => Err(EquationSyntax)
+    }
+
+    # Read equation arguments in a format that looks like this: "X*3+Y*2"
+    # Variable names must be all-caps ascii
+    parse_args : Str -> Try(Dict(Str,Rat),[EquationSyntax])
+    parse_args = |s| {
+        if s.is_empty() {
+            return Ok(Dict.empty())
+        }
+        Ok(s.split_on("+")
+            .map_try(SparseEquation.parse_term)?
+            |> Dict.from_list)
+    }
+
+    # Read equations in a format that looks like this: "X*3+Y*2=6"
+    parse : Str -> Try(SparseEquation,[EquationSyntax])
+    parse = |s| match s {
+        "${args}=${c}" => {
+            map = SparseEquation.parse_args(args)?
+            const = Rat.from_int(-1 * I64.from_str(c).map_err(|_| EquationSyntax)?)
+            Ok(SparseEquation.{map, const})
+        }
+        _ => {
+            dbg("in parse NO MATCH for '${s}'")
+            Err(EquationSyntax)
+        }
+    }
+}
+
+expect SparseEquation.parse("=3") == Ok(SparseEquation.{map: Dict.empty(), const: -3})
+expect SparseEquation.parse("X*2=3") ==
+    Ok(SparseEquation.{map: Dict.from_list([("X",2)]), const: -3})
+expect SparseEquation.parse("X*2+Y*3=-7") ==
+    Ok(SparseEquation.{map: Dict.from_list([("X",2),("Y",3)]), const: 7})
+expect SparseEquation.parse("XY*1=0") ==
+    Ok(SparseEquation.{map: Dict.from_list([("XY",1)]), const: 0})
+
+
+
+solve : List(SparseEquation), Str -> Try(Rat, [Inconsistent])
+solve = |in_equations, target| {
+    var $equations = in_equations
+    _do_not_use = $equations
+    $known_values : Dict(Str,Rat)
+    var $known_values = Dict.empty()
+
+    while !$known_values.contains(target) {
+
+    }
+
+    Ok($known_values.get(target) |> unwrap)
+}
+
 
 
 main! = |_| {
+
+
 #     instructions = read_input(input_str)?
 #     _imap = InstructionMap.from_list(instructions)
 #
