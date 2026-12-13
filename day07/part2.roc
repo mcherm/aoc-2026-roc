@@ -132,6 +132,10 @@ Rat := (I64,I64).{
 
     to_str : Rat -> Str
     to_str = |Rat.(a,b)| "${a.to_str()}/${b.to_str()}"
+
+    # Construct a Rat from a string, fractions not supported (for now), just integers
+    from_str : Str -> Try(Rat,[BadNumStr])
+    from_str = |s| Ok(Rat.from_int(I64.from_str(s)?))
 }
 
 expect Rat.from_int(3) == Rat.(3,1)
@@ -149,6 +153,7 @@ expect 12.Rat / 3.Rat == 4.Rat
 expect 12.Rat / 15.Rat == Rat.(4,5)
 expect 3.Rat.is_integer()
 expect !(Rat.(3,2).is_integer())
+expect Rat.from_str("3") == Ok(3)
 
 
 # Return true if the string is all ASCII caps; false if not
@@ -160,85 +165,165 @@ all_caps = |s| {
 }
 
 
-# A SparseEquation represents an equation of the form `a*v1 + b*v2 + ... + c == 0`,
-# where v1, v2, ... are variables and a, b, c are Rat constants. It is optimized
+# A LinearExpression represents an expression of the form `c+a*v1 + b*v2 + ...`,
+# where v1, v2, ... are variables and c, a, b are Rat constants. It is optimized
 # for the case where there are a LOT of possible variables, but only a few that
 # are not multiplied by zero. So we store the constant and a dict of variables
 # that AREN'T zero.
-SparseEquation := {map: Dict(Str,Rat), const: Rat}.{
+LinearExpression := {const: Rat, terms: Dict(Str,Rat)}.{
     is_eq : _
 
-    parse_term : Str -> Try((Str,Rat),[EquationSyntax])
+    get_terms : LinearExpression -> Dict(Str,Rat)
+    get_terms = |LinearExpression.{terms, ..}| terms
+
+    get_const : LinearExpression -> Rat
+    get_const = |LinearExpression.{const, ..}| const
+
+    # Returns whether this is a constant with no terms
+    is_const : LinearExpression -> Bool
+    is_const = |LinearExpression.{terms, ..}| terms.is_empty()
+
+    # parse a single term (eg: "XY*3")
+    parse_term : Str -> Try((Str,Rat),[ExpressionSyntax])
     parse_term = |s| match s {
         "${variable}*${coef}" => {
             if !all_caps(variable) {
-                return Err(EquationSyntax)
+                return Err(ExpressionSyntax)
             }
             coefficient : Rat
             coefficient = match I64.from_str(coef) {
                 Ok(x) => Rat.from_int(x)
-                Err(BadNumStr) => return Err(EquationSyntax)
+                Err(BadNumStr) => return Err(ExpressionSyntax)
             }
             Ok((variable, coefficient))
         }
-        _ => Err(EquationSyntax)
+        _ => Err(ExpressionSyntax)
     }
 
-    # Read equation arguments in a format that looks like this: "X*3+Y*2"
+    # Read equation terms in a format that looks like this: "X*3+Y*2"
     # Variable names must be all-caps ascii
-    parse_args : Str -> Try(Dict(Str,Rat),[EquationSyntax])
-    parse_args = |s| {
+    parse_terms : Str -> Try(Dict(Str,Rat),[ExpressionSyntax])
+    parse_terms = |s| {
         if s.is_empty() {
             return Ok(Dict.empty())
         }
         Ok(s.split_on("+")
-            .map_try(SparseEquation.parse_term)?
+            .map_try(LinearExpression.parse_term)?
             |> Dict.from_list)
     }
 
-    # Read equations in a format that looks like this: "X*3+Y*2=6"
-    parse : Str -> Try(SparseEquation,[EquationSyntax])
-    parse = |s| match s {
-        "${args}=${c}" => {
-            map = SparseEquation.parse_args(args)?
-            const = Rat.from_int(-1 * I64.from_str(c).map_err(|_| EquationSyntax)?)
-            Ok(SparseEquation.{map, const})
+    # Read equations in a format that looks like this: "6+X*3+Y*2"
+    parse : Str -> Try(LinearExpression,[ExpressionSyntax])
+    parse = |s| {
+        if s.is_empty() {
+            return Ok(LinearExpression.{const:0, terms:Dict.empty()})
         }
-        _ => {
-            dbg("in parse NO MATCH for '${s}'")
-            Err(EquationSyntax)
+        match s.split_first("+") {
+            Ok({before, after}) => Ok(LinearExpression.{
+                const: Rat.from_str(before).map_err(|_| ExpressionSyntax)?,
+                terms: LinearExpression.parse_terms(after)?
+            })
+            Err(NotFound) => {
+                # for now we're requiring the constant be present
+                Ok(LinearExpression.{
+                    const: Rat.from_str(s).map_err(|_| ExpressionSyntax)?,
+                    terms: Dict.empty()
+                })
+            }
         }
+    }
+
+    # This is like parse(), except it unwraps; it is intended for processing
+    # literals in the code
+    literal : Str -> LinearExpression
+    literal = |s| LinearExpression.parse(s) |> unwrap
+}
+
+
+lit_exp = |s| LinearExpression.literal(s)
+
+expect lit_exp("3") ==
+    LinearExpression.{const: 3, terms: Dict.empty()}
+expect lit_exp("3+X*2") ==
+    LinearExpression.{const: 3, terms: Dict.from_list([("X",2)])}
+expect lit_exp("-7+X*2+Y*3") ==
+    LinearExpression.{const: -7, terms: Dict.from_list([("X",2),("Y",3)])}
+expect lit_exp("0+XY*1") ==
+    LinearExpression.{const: 0, terms: Dict.from_list([("XY",1)])}
+expect lit_exp("3").is_const() == True
+expect lit_exp("3+X*2").is_const() == False
+
+
+#TODO: Do this next
+# # Give an expression where we know `expression == 0`, and a varible that
+# # appears (with non-zero coefficient) in the expression, this returns
+# # an expression such that `variable == new_expression` is true.
+# solve_equation : LinearExpression, Str -> LinearExpression
+
+
+# This is a dict mapping variables to an expression we know that variable is
+# equal to. It maintains the invariant that no expression contains any
+# variable that is a key in the Dict
+SolvedVariables : Dict(Str,LinearExpression)
+
+# An inner helper for solve()
+solve_step : SolvedVariables, LinearExpression -> Try(SolvedVariables,[Inconsistent])
+solve_step = |solved, orig_eq| {
+    # clean_eq = substitute_known_pivots(orig_eq)
+    clean_eq = orig_eq # FIXME: Need substiute logic here
+
+    # check for having no variables
+    if clean_eq.get_terms().is_empty() {
+        if clean_eq.get_const() == 0 {
+            # the equation was degenerate but consistent. Adds no new info
+            return Ok(solved)
+        } else {
+            # the equation is inconsistent!
+            return Err(Inconsistent)
+        }
+    }
+
+    # pick a pivot
+    pivot = "X" # FIXME: What?
+    # solve for the pivot
+    expr_for_pivot = LinearExpression.parse("5") |> unwrap
+    # restore the invariant
+
+    new_solved = solved.insert(pivot, expr_for_pivot)
+
+    Ok(new_solved)
+}
+
+
+solve : List(LinearExpression), Str -> Try(Rat, [InsufficientInfo,Inconsistent])
+solve = |equations, target| {
+    $solved_variables : SolvedVariables
+    var $solved_variables = Dict.empty()
+
+    for equation in equations {
+        $solved_variables = solve_step($solved_variables, equation)?
+        dbg("$solved_variables =", $solved_variables) # FIXME: Remove
+    }
+
+    match $solved_variables.get(target) {
+        Ok(expr) => {
+            if expr.is_const() {
+                Ok(expr.get_const())
+            } else {
+                Err(InsufficientInfo)
+            }
+        }
+        Err(KeyNotFound) => Err(InsufficientInfo)
     }
 }
 
-expect SparseEquation.parse("=3") == Ok(SparseEquation.{map: Dict.empty(), const: -3})
-expect SparseEquation.parse("X*2=3") ==
-    Ok(SparseEquation.{map: Dict.from_list([("X",2)]), const: -3})
-expect SparseEquation.parse("X*2+Y*3=-7") ==
-    Ok(SparseEquation.{map: Dict.from_list([("X",2),("Y",3)]), const: 7})
-expect SparseEquation.parse("XY*1=0") ==
-    Ok(SparseEquation.{map: Dict.from_list([("XY",1)]), const: 0})
 
-
-
-solve : List(SparseEquation), Str -> Try(Rat, [Inconsistent])
-solve = |in_equations, target| {
-    var $equations = in_equations
-    _do_not_use = $equations
-    $known_values : Dict(Str,Rat)
-    var $known_values = Dict.empty()
-
-    while !$known_values.contains(target) {
-
-    }
-
-    Ok($known_values.get(target) |> unwrap)
-}
-
+expect solve([lit_exp("-5+X*1")],"X") == Ok(5)
 
 
 main! = |_| {
 
+    dbg("solve =", solve([lit_exp("-5+X*1")],"X")?)
 
 #     instructions = read_input(input_str)?
 #     _imap = InstructionMap.from_list(instructions)
