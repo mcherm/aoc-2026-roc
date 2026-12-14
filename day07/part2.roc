@@ -130,6 +130,9 @@ Rat := (I64,I64).{
     is_integer : Rat -> Bool
     is_integer = |Rat.(_,b)| b == 1
 
+    as_integer : Rat -> Try(I64,[NonIntegerResult])
+    as_integer = |Rat.(a,b)| if b == 1 Ok(a) else Err(NonIntegerResult)
+
     to_str : Rat -> Str
     to_str = |Rat.(a,b)| {
         if b == 1 {
@@ -525,12 +528,71 @@ expect solve_system([lit_exp("-7+A*3+B*2"), lit_exp("-7+A*-3+B*-3")]) |> unwrap
     .get_value("B") |> unwrap == -14
 
 
+convert_instructions_to_equations : List(Instruction) -> (List(LinearExpression),List(LinearExpression))
+convert_instructions_to_equations = |instructions| {
+    $x_exprs : List(LinearExpression)
+    var $x_exprs = []
+    $y_exprs : List(LinearExpression)
+    var $y_exprs = []
+
+    for instruction in instructions {
+        match instruction {
+            Specified({name, x, y}) => {
+                x_rat = Rat.from_int(x)
+                y_rat = Rat.from_int(y)
+                x_expr = LinearExpression.from_const_and_terms(x_rat, Dict.single(name, -1))
+                y_expr = LinearExpression.from_const_and_terms(y_rat, Dict.single(name, -1))
+                $x_exprs = $x_exprs.append(x_expr)
+                $y_exprs = $y_exprs.append(y_expr)
+            }
+            Relative({name, dx, dy, source}) => {
+                dx_rat = Rat.from_int(dx)
+                dy_rat = Rat.from_int(dy)
+                x_expr = LinearExpression.from_const_and_terms(
+                    dx_rat, Dict.from_list([(source, 1), (name, -1)]))
+                y_expr = LinearExpression.from_const_and_terms(
+                    dy_rat, Dict.from_list([(source, 1), (name, -1)]))
+                $x_exprs = $x_exprs.append(x_expr)
+                $y_exprs = $y_exprs.append(y_expr)
+            }
+            Between({name, a, b}) => {
+                x_expr = LinearExpression.from_const_and_terms(
+                    0, Dict.from_list([(a,1), (b,1), (name,-2)]))
+                y_expr = LinearExpression.from_const_and_terms(
+                    0, Dict.from_list([(a,1), (b,1), (name,-2)]))
+                $x_exprs = $x_exprs.append(x_expr)
+                $y_exprs = $y_exprs.append(y_expr)
+            }
+        }
+    }
+
+    ($x_exprs, $y_exprs)
+}
+
+solve_using_equations : List(Instruction), Str -> Try((I64,I64),[Inconsistent,NonIntegerResult,InsufficientInfo])
+solve_using_equations = |instructions, target| {
+    (x_exprs, y_exprs) = convert_instructions_to_equations(instructions)
+
+    x_solve = solve_system(x_exprs)?
+    y_solve = solve_system(y_exprs)?
+
+    x_int = x_solve.get_value(target)?.as_integer()?
+    y_int = y_solve.get_value(target)?.as_integer()?
+
+    Ok((x_int, y_int))
+}
+
+
+
+
+
 main! = |_| {
     instructions = read_input(input_str)?
-    _imap = InstructionMap.from_list(instructions)
+
+    (x,y) = solve_using_equations(instructions, "X")?
 
     echo!("The answer is ")
-    echo!("UNKNOWN")
+    echo!("${x.to_str()},${y.to_str()}")
     echo!("\n")
 
 	Ok({})
