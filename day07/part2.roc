@@ -299,6 +299,27 @@ LinearExpression := {const: Rat, terms: Dict(Str,Rat)}.{
         new_terms = terms.map(|_variable, coef| coef * multiplier)
         LinearExpression.from_const_and_terms(new_const, new_terms)
     }
+
+    # Given a variable and a LinearExpression for it, substitute that expr into THIS
+    # LinearExpression everywhere that variable appears, and return the result
+    substitute_var : LinearExpression, Str, LinearExpression -> LinearExpression
+    substitute_var = |base_expr, variable, subst_expr| {
+        # first check... maybe it's not even in there!
+        if !base_expr.get_terms().contains(variable) {
+            return base_expr
+        }
+
+        # multiply subst_expr by enough to replace the variable
+        base_factor = base_expr.get_terms().get(variable) |> unwrap
+        scaled_subst_expr = subst_expr.scale_by(base_factor)
+
+        # create the value that will cancel out the variable
+        canceling_expr = LinearExpression.from_const_and_terms(0, Dict.single(variable, base_factor * -1))
+
+        # add it together
+        base_expr + canceling_expr + scaled_subst_expr
+    }
+
 }
 
 
@@ -321,6 +342,11 @@ expect lit_exp("3") + lit_exp("4") == lit_exp("7")
 expect lit_exp("0+X*1") + lit_exp("9+Y*3") == lit_exp("9+X*1+Y*3")
 expect lit_exp("3+X*2+Y*6").scale_by(4) == lit_exp("12+X*8+Y*24")
 
+expect lit_exp("2+Z*5").substitute_var("X", lit_exp("2+Y*3")) == lit_exp("2+Z*5")
+expect lit_exp("2+X*1").substitute_var("X", lit_exp("2+Y*3")) == lit_exp("4+Y*3")
+expect lit_exp("2+X*2+Y*1").substitute_var("X", lit_exp("2+Y*3")) == lit_exp("6+Y*7")
+
+
 
 # Give an expression where we know `expression == 0`, and a varible that
 # appears (with non-zero coefficient) in the expression, this returns
@@ -328,7 +354,7 @@ expect lit_exp("3+X*2+Y*6").scale_by(4) == lit_exp("12+X*8+Y*24")
 isolate_variable : LinearExpression, Str -> LinearExpression
 isolate_variable = |LinearExpression.{const, terms}, variable| {
     if !terms.contains(variable) {
-        crash "solve_equation() invoked on an equation without that variable"
+        crash "isolate_variable() invoked on an equation without that variable"
     }
     scale : Rat
     scale = terms.get(variable) |> unwrap * -1
@@ -349,16 +375,65 @@ expect isolate_variable(lit_exp("-24+X*12+Y*4"), "Y") == lit_exp("6+X*-3")
 # This is a dict mapping variables to an expression we know that variable is
 # equal to. It maintains the invariant that no expression contains any
 # variable that is a key in the Dict
-SolvedVariables : Dict(Str,LinearExpression)
+SolvedVariables := Dict(Str,LinearExpression).{
+    # Return an empty set of SolvedVariables
+    empty : () -> SolvedVariables
+    empty = || SolvedVariables.(Dict.empty())
+
+    # Iterate the (variable, expression) pairs in the SolvedVariables
+    iter : SolvedVariables -> Iter((Str, LinearExpression))
+    iter = |SolvedVariables.(dict)| dict.iter()
+
+    # Given a SolvedVariables and a variable name NOT already solved for and
+    # an expression for the variable (that doesn't contain the variable itself),
+    # this returns a new SolvedVariables in which the value has been substituted
+    # everywhere it appears
+    substitute_var : SolvedVariables, Str, LinearExpression -> SolvedVariables
+    substitute_var = |SolvedVariables.(current_dict), variable, expr_for_variable| {
+        new_dict : Dict(Str, LinearExpression)
+        new_dict = current_dict.map(|known_var, prev_expr| {
+            if known_var == variable {
+                crash "substituting in a variable already defined"
+            }
+            prev_expr.substitute_var(variable, expr_for_variable)
+        })
+        SolvedVariables.(new_dict)
+    }
+
+    # Inserts a new variable to expression mapping. It must be the case that the
+    # variable is a new one, not in the SolvedVariables and the LinearExpression
+    # doesn't contain any of the variables already solved.
+    insert_new : SolvedVariables, Str, LinearExpression -> SolvedVariables
+    insert_new = |SolvedVariables.(current_dict), variable, expr| {
+        SolvedVariables.(current_dict.insert(variable, expr))
+    }
+
+    # Get the expression for a given solved variable
+    get_expr : SolvedVariables, Str -> Try(LinearExpression,[KeyNotFound])
+    get_expr = |SolvedVariables.(dict), variable| dict.get(variable)
+
+    # Attempt to get the solved value (as a Rat), returning Err(InsufficientInfo)
+    # if it hasn't been fully determined.
+    get_value : SolvedVariables, Str -> Try(Rat,[InsufficientInfo])
+    get_value = |solved, variable| {
+        expr = solved.get_expr(variable) ? |KeyNotFound| InsufficientInfo
+        if expr.is_const() {
+            Ok(expr.get_const())
+        } else {
+            Err(InsufficientInfo)
+        }
+    }
+
+}
 
 # Given the current solved variables and a LinearExpression which is guaranteed
 # to have at least one variable, thisp icks a variable in the LinearExpression
 # to be isolated.
 select_variable_to_isolate : SolvedVariables, LinearExpression -> Str
 select_variable_to_isolate = |_solved, expr| {
-    # FIXME: This could be more smart, but this approach will work.
-    # Get the first term in the Dict of terms (which happens to be the first one
-    # the way it was written).
+    # NOTE: There might be ways to get it to converge a little quicker by careful
+    # selection of which variable to isolate, but I don't think that opitmization
+    # is needed, so for now we'll just take the "first" one.
     var $term_iter = expr.get_terms().iter()
     while True {
         match $term_iter.next() {
@@ -371,34 +446,9 @@ select_variable_to_isolate = |_solved, expr| {
     }
 }
 
-expect select_variable_to_isolate(Dict.empty(), lit_exp("0+X*1+Y*1")) == "X"
-expect select_variable_to_isolate(Dict.empty(), lit_exp("0+Y*1+X*1")) == "Y"
+expect select_variable_to_isolate(SolvedVariables.empty(), lit_exp("0+X*1+Y*1")) == "X"
+expect select_variable_to_isolate(SolvedVariables.empty(), lit_exp("0+Y*1+X*1")) == "Y"
 
-
-# Given a variable and a LinearExpression for it, and a second LinearExpression,
-# substitute the first expr into the second everywhere that variable appears.
-substitute_var : Str, LinearExpression, LinearExpression -> LinearExpression
-substitute_var = |variable, subst_expr, base_expr| {
-    # first check... maybe it's not even in there!
-    if !base_expr.get_terms().contains(variable) {
-        return base_expr
-    }
-
-    # multiply subst_expr by enough to replace the variable
-    base_factor = base_expr.get_terms().get(variable) |> unwrap
-    scaled_subst_expr = subst_expr.scale_by(base_factor)
-
-    # create the value that will cancel out the variable
-    canceling_expr = LinearExpression.from_const_and_terms(0, Dict.single(variable, base_factor * -1))
-
-    # add it together
-    base_expr + canceling_expr + scaled_subst_expr
-}
-
-
-expect substitute_var("X", lit_exp("2+Y*3"), lit_exp("2+Z*5")) == lit_exp("2+Z*5")
-expect substitute_var("X", lit_exp("2+Y*3"), lit_exp("2+X*1")) == lit_exp("4+Y*3")
-expect substitute_var("X", lit_exp("2+Y*3"), lit_exp("2+X*2+Y*1")) == lit_exp("6+Y*7")
 
 
 # Given a collection of SolvedVariables and an expression that MIGHT contain some
@@ -408,7 +458,7 @@ substitute_all : SolvedVariables, LinearExpression -> LinearExpression
 substitute_all = |solved, expr| {
     var $result = expr
     for (variable, subst_expr) in solved.iter() {
-        $result = substitute_var(variable, subst_expr, $result)
+        $result = $result.substitute_var(variable, subst_expr)
     }
     $result
 }
@@ -437,84 +487,51 @@ solve_system_step = |solved, expr| {
     expr_for_solved_var = isolate_variable(clean_expr, var_to_solve_for)
 
     # Substitute in for all existing solved expressions
-    new_solved = solved.map(|_variable, prev_expr| {
-        substitute_var(var_to_solve_for, expr_for_solved_var, prev_expr)
-    })
+    new_solved = solved.substitute_var(var_to_solve_for, expr_for_solved_var)
 
     # Include our new expression
-    final_solved = new_solved.insert(var_to_solve_for, expr_for_solved_var)
+    final_solved = new_solved.insert_new(var_to_solve_for, expr_for_solved_var)
 
     Ok(final_solved)
 }
 
 
-solve_system : List(LinearExpression), Str -> Try(Rat, [InsufficientInfo,Inconsistent])
-solve_system = |equations, target| {
+# Passed a list of LinearExpressions, this either discovers that they are
+# inconsistent and returns Err(Inconsistent), or it solves them as best it
+# can and returns a SolvedVariables.
+solve_system : List(LinearExpression) -> Try(SolvedVariables,[Inconsistent])
+solve_system = |equations| {
     $solved_variables : SolvedVariables
-    var $solved_variables = Dict.empty()
+    var $solved_variables = SolvedVariables.empty()
 
     for equation in equations {
         $solved_variables = solve_system_step($solved_variables, equation)?
-        dbg("$solved_variables =", $solved_variables) # FIXME: Remove
     }
 
-    # FIXME: A better design would have solve_system return the final $solved_variables
-    # and let that have a method for looking up the value of a variable.
-    match $solved_variables.get(target) {
-        Ok(expr) => {
-            if expr.is_const() {
-                Ok(expr.get_const())
-            } else {
-                Err(InsufficientInfo)
-            }
-        }
-        Err(KeyNotFound) => Err(InsufficientInfo)
-    }
+    Ok($solved_variables)
 }
 
-
-expect solve_system([lit_exp("-5+X*1")],"X") == Ok(5)
-expect solve_system(
-    [lit_exp("-6+X*1"), lit_exp("0+Y*2+X*-1")],
-    "Y"
-) == Ok(3)
-expect solve_system(
-    [lit_exp("-3+A*1"), lit_exp("2+A*1+B*-1")],
-    "B"
-    ) == Ok(5)
-expect solve_system(
-    [lit_exp("-1+B*1+A*-1"), lit_exp("-7+C*1")],
-    "C"
-    ) == Ok(7)
-expect solve_system(
-    [lit_exp("1+B*1+A*-1")],
-    "A"
-    ) == Err(InsufficientInfo)
-expect solve_system(
-    [lit_exp("-7+A*3+B*2"), lit_exp("-7+A*-3+B*-3")],
-    "B"
-    ) == Ok(-14)
+expect solve_system([lit_exp("-5+X*1")]) |> unwrap
+    .get_value("X") |> unwrap == 5
+expect solve_system([lit_exp("-6+X*1"), lit_exp("0+Y*2+X*-1")]) |> unwrap
+    .get_value("Y") |> unwrap == 3
+expect solve_system([lit_exp("-3+A*1"), lit_exp("2+A*1+B*-1")]) |> unwrap
+    .get_value("B") |> unwrap == 5
+expect solve_system([lit_exp("-1+B*1+A*-1"), lit_exp("-7+C*1")]) |> unwrap
+    .get_value("C") |> unwrap == 7
+expect solve_system([lit_exp("1+B*1+A*-1")]) |> unwrap
+    .get_value("A") == Err(InsufficientInfo)
+expect solve_system([lit_exp("-7+A*3+B*2"), lit_exp("-7+A*-3+B*-3")]) |> unwrap
+    .get_value("B") |> unwrap == -14
 
 
 main! = |_| {
+    instructions = read_input(input_str)?
+    _imap = InstructionMap.from_list(instructions)
 
-
-    dbg(
-        "solve =",
-        solve_system(
-            [lit_exp("-7+A*3+B*2"), lit_exp("-7+A*-3+B*-3")],
-            "B"
-            )
-    )
-
-
-
-#     instructions = read_input(input_str)?
-#     _imap = InstructionMap.from_list(instructions)
-#
-#     echo!("The answer is ")
-#     echo!("UNKNOWN")
-#     echo!("\n")
+    echo!("The answer is ")
+    echo!("UNKNOWN")
+    echo!("\n")
 
 	Ok({})
 }
