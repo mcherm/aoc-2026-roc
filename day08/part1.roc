@@ -30,14 +30,36 @@ read_input = |input| {
     Ok({seed, pwd_start, pwd_len})
 }
 
+# Use naive techniques to extend the list to at least the given length (possibly
+# longer) and return that.
+naive_extend : List(U8), U64 -> List(U8)
+naive_extend = |seed, min_len| {
+    var $step = 1
+    $string : List(U8)
+    var $string = seed
+    while True {
+        if $string.len() >= min_len {
+            return $string
+        }
+        next_bit = $string.sublist({start: $step - 1, len: $step})
+        $string = $string.concat(next_bit.rev())
+        $step = $step + 1
+    }
+}
+
+s_print : List(U8) -> Str
+s_print = |x| Str.from_utf8(x) |> unwrap
+
 
 main! = |_| {
-    settings : Settings
-    settings = read_input(input_str)?
-    dbg(settings)
+    {seed, pwd_start, pwd_len} = read_input(input_str)?
+
+    extended = naive_extend(seed, pwd_start + pwd_len)
+    pwd_list = extended.sublist({start: pwd_start - 1, len: pwd_len})
+    pwd_str = Str.from_utf8(pwd_list)?
 
     echo!("The answer is ")
-    echo!("UNKNOWN")
+    echo!("'${pwd_str}'")
     echo!("\n")
 
 	Ok({})
