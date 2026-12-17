@@ -51,8 +51,8 @@ Grid := {cells: List(U8), width: U64, height: U64}.{
 
     Direction : [North, East, South, West]
 
-    all_directions : List(Direction)
-    all_directions = [North, East, South, West]
+    all_directions : Set(Direction)
+    all_directions = Set.from_list([North, East, South, West])
 
     unit_vec : Direction -> Delta
     unit_vec = |dir| match dir {
@@ -64,6 +64,8 @@ Grid := {cells: List(U8), width: U64, height: U64}.{
 
 
     # ========== Start of Grid commands ==========
+
+    is_eq : _
 
     # Given x and y, returns the ascii character at that location,
     # or Err(OutOfBounds) if x or y is out of the valid bounds
@@ -106,6 +108,19 @@ Grid := {cells: List(U8), width: U64, height: U64}.{
     to_inspect : Grid -> Str
     to_inspect = |grid| "\n${grid.to_str()}(width: ${grid.get_width().to_str()}, height: ${grid.get_height().to_str()})\n"
 
+    # Return this same grid with a cell set to a new value
+    set : Grid, Coord, U8 -> Try(Grid,[OutOfBounds])
+    set = |Grid.{cells, width, height}, Coord.(x,y), ch| {
+        if ch >= 128 {
+            crash "attempt to set a non-ascii character in a Grid"
+        }
+        if x >= width or y >= height {
+            return Err(OutOfBounds)
+        }
+        new_cells = cells.set(width * y + x, ch) |> unwrap
+        Ok(Grid.{cells: new_cells, width, height})
+    }
+
 
     # Reads from a string that contains lines (the last line may have
     # OR lack a newline) where the characters are ASCII values.
@@ -135,6 +150,19 @@ Grid := {cells: List(U8), width: U64, height: U64}.{
             }
         }
         Ok(Grid.{cells: $cells, height, width})
+    }
+
+    # Return a Set of all the Coords that are valid for this Grid
+    all_coords : Grid -> Set(Coord)
+    all_coords = |Grid.{width,height,..}| {
+        $all_cells : Set(Coord)
+        var $all_cells = Set.with_capacity(height * width)
+        for y in 0..<height {
+            for x in 0..<width {
+                $all_cells = $all_cells.insert(Coord.(x,y))
+            }
+        }
+        $all_cells
     }
 
     # Returns a list of the neighbors of this Coord -- assuming that
@@ -211,8 +239,12 @@ expect sample_2_2.get_at(1,1) |> unwrap == 'd'
 expect sample_2_2.get_at(2,0) == Err(OutOfBounds)
 expect sample_2_2.get_at(0,2) == Err(OutOfBounds)
 expect sample_2_2.get_c(Coord.(1,0)) |> unwrap == 'b'
+expect sample_2_2.set(Coord.(0,0),'A') |> unwrap == Grid.from_str("Ab\ncd") |> unwrap
 expect sample_2_2.to_str() == "ab\ncd\n"
 expect sample_2_2.to_inspect() == "\nab\ncd\n(width: 2, height: 2)\n"
+expect sample_2_2.all_coords() == Set.from_list([
+    Coord.(0,0), Coord.(1,0), Coord.(0,1), Coord.(1,1)
+])
 expect sample_3_3.neighbors(Coord.(0,0)) == Set.from_list([
     {dir: South, coord: Coord.(0,1)}, {dir: East, coord: Coord.(1,0)}
 ])
