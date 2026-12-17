@@ -1,5 +1,5 @@
 import "input.txt" as input_str : Str
-import Grid exposing [Coord]
+import Grid exposing [Coord, Delta, Direction]
 
 unwrap : Try(a,b) -> a
 unwrap = |t| match t {
@@ -7,8 +7,11 @@ unwrap = |t| match t {
     Err(_) => crash "unwrap"
 }
 
+
+
 main! = |_| {
-    dbg(Coord.new(3,6))
+    grid = Grid.from_str(input_str)?
+    dbg(grid)
 
 
     echo!("The answer is ")
